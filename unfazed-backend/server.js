@@ -1,6 +1,7 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '.env') });
 const app = require('./app');
 const connectDatabase = require('./src/config/db');
+const { formatMongoErrorChain } = require('./src/utils/mongoErrorDiagnostics');
 
 const port = Number(process.env.PORT) || 5000;
 
@@ -47,6 +48,12 @@ async function start() {
   try {
     await connectDatabase();
   } catch (error) {
+    try {
+      const diagnostics = formatMongoErrorChain(error, process.env.MONGO_URI);
+      console.error(`MongoDB connection error chain: ${JSON.stringify(diagnostics)}`);
+    } catch {
+      console.error('MongoDB connection diagnostics could not be safely formatted.');
+    }
     const summary = summarizeConnectionError(error);
     console.error(`MongoDB connection failed [${summary.category}]: ${summary.message} API was not started.`);
     process.exitCode = 1;
