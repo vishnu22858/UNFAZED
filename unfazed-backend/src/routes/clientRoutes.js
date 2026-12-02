@@ -1,0 +1,12 @@
+const express = require('express');
+const authenticate = require('../middleware/authenticate');
+const requireDatabase = require('../middleware/requireDatabase');
+const controller = require('../controllers/clientController');
+const router = express.Router();
+router.use(authenticate, requireDatabase);
+router.get('/', controller.list);
+router.get('/:id', controller.detail);
+router.put('/:id', controller.update);
+router.get('/:id/sessions', controller.sessions);
+router.get('/:id/consent', controller.consentHistory);
+module.exports = router;

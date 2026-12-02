@@ -1,0 +1,13 @@
+# Payments and packages
+
+Payments use Razorpay **test mode only**. Configure `RAZORPAY_KEY_ID` with an `rzp_test_…` key, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the backend environment. A live key is deliberately rejected. Missing test credentials disable checkout while free booking, CRM and other modules remain available. Configure the webhook URL as `POST /api/payments/webhook` and subscribe to `payment.captured`, `payment.failed`, and `payment.authorized`.
+
+Therapists configure INR prices and packages in Dashboard → Payments. All configured amounts are persisted as integer paise. `platform_fee_bps` is an informational configured fee; settlement splitting is not implemented. The frontend sends only session/package references. The server looks up the current therapist price to create the Razorpay order.
+
+An online session booking is first saved through the existing booking transaction, which creates its client, booked session and intake link. The optional checkout then creates an order for that exact session/client association. A failed or abandoned payment does not turn into a paid session; the already-booked appointment remains visible and may be paid again after the 15-minute order window. There is no automatic cancellation/refund policy in this module.
+
+Razorpay order creation records `created`; payment status advances from gateway-confirmed events/lookups to `authorized`, `captured` or `failed`. The browser signature is verified and the gateway payment is fetched before local capture. Signed webhooks independently confirm payment and are idempotent. Successful package capture creates one `ClientPackage` entitlement. A package session is consumed only when its therapist marks the associated appointment completed after its scheduled end. The update is transactional, guarded by client, therapist, expiry and positive balance, and repeated completion does not consume twice.
+
+`PATCH /api/payments/sessions/:sessionId/package` assigns a matching client's package balance to a booked appointment. `PATCH /api/payments/sessions/:sessionId/complete` marks an ended appointment completed and safely consumes an assigned package session. MongoDB transactions are required for these coupled payment/entitlement writes; when the database does not support transactions, the API returns an error rather than claiming an atomic entitlement update.
+
+GSTIN and GST rate are optional practice settings for invoices. No tax amount is inferred or calculated. Invoice routes are restricted to the owning therapist or the purchasing client (order reference plus matching client email).
