@@ -19,6 +19,24 @@ function makeRequest(slug, method = 'GET') {
   return { method, query: { slug } };
 }
 
+function compileVercelSource(source) {
+  const parameter = source.match(/^\/:([a-zA-Z][a-zA-Z0-9_]*)\((.*)\)$/);
+  return {
+    parameterName: parameter?.[1] ?? null,
+    pattern: new RegExp(parameter ? `^/(${parameter[2]})$` : source.startsWith('^') ? source : `^${source}$`),
+  };
+}
+
+function applyVercelRewrite(rewrite, pathname) {
+  const { parameterName, pattern } = compileVercelSource(rewrite.source);
+  const match = pattern.exec(pathname);
+  if (!match) return null;
+  const destination = parameterName
+    ? rewrite.destination.replace(`:${parameterName}`, match[1])
+    : rewrite.destination.replace(/\$(\d+)/g, (_, index) => match[Number(index)] ?? '');
+  return { destination, match };
+}
+
 test('different public slugs get distinct initial HTML metadata', async () => {
   const handler = createProfileHandler({
     apiBaseUrl: 'https://backend.example/api',
@@ -87,7 +105,7 @@ test('only absolute HTTPS profile images are accepted', () => {
 
 test('Vercel slug rewrite excludes existing routes, API paths, and assets', async () => {
   const config = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
-  const route = new RegExp(config.rewrites[0].source);
+  const route = compileVercelSource(config.rewrites[0].source).pattern;
   for (const pathname of ['/api', '/api/therapists/ava', '/dashboard', '/dashboard/profile', '/login', '/register', '/intake', '/intake/token', '/client-chat', '/assets/index.js', '/favicon.ico', '/robots.txt', '/']) {
     assert.equal(route.test(pathname), false, `${pathname} must not be intercepted`);
   }
@@ -96,12 +114,12 @@ test('Vercel slug rewrite excludes existing routes, API paths, and assets', asyn
   assert.equal(isPublicSlug('ava-lee'), true);
 });
 
-test('Vercel named slug rewrite passes the slug to the function query', async () => {
+test('Vercel slug path parameter passes the slug to the function query', async () => {
   const config = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
-  const match = new RegExp(config.rewrites[0].source).exec('/karna');
-  assert.ok(match, 'the public production path must match the profile rewrite');
-  assert.equal(match.groups.slug, 'karna');
-  const destination = config.rewrites[0].destination.replace('$slug', match.groups.slug);
+  const rewrite = applyVercelRewrite(config.rewrites[0], '/karna');
+  assert.ok(rewrite, 'the public production path must match the profile rewrite');
+  const { match, destination } = rewrite;
+  assert.equal(match[1], 'karna');
   assert.equal(destination, '/api/profile?slug=karna');
 
   const requestedUrls = [];
@@ -131,12 +149,9 @@ test('GET /karna with Twitterbot returns the same therapist metadata as the dire
   });
   const server = createServer(async (req, res) => {
     const incoming = new URL(req.url, 'http://localhost');
-    const routePattern = (source) => new RegExp(source.startsWith('^') ? source : `^${source}$`);
-    const rewrite = config.rewrites.find(({ source }) => routePattern(source).test(incoming.pathname));
+    const rewrite = config.rewrites.map((rule) => ({ rule, result: applyVercelRewrite(rule, incoming.pathname) })).find(({ result }) => result);
     if (rewrite) {
-      const match = routePattern(rewrite.source).exec(incoming.pathname);
-      const destination = rewrite.destination.replace(/\$([a-zA-Z][a-zA-Z0-9]*)/g, (_, key) => match.groups?.[key] ?? '');
-      const rewritten = new URL(destination, 'http://localhost');
+      const rewritten = new URL(rewrite.result.destination, 'http://localhost');
       if (rewritten.pathname === '/api/profile') {
         await handler({ method: req.method, query: Object.fromEntries(rewritten.searchParams) }, res);
         return;
