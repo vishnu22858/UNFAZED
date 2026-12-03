@@ -159,8 +159,13 @@ async function webhook(req, res) {
       const captured = await service.applyCaptured(payment, entity, 'webhook');
       notificationService.paymentCaptured(captured).catch((error) => console.error('Payment notification failed:', error.message));
     }
-    else if (event.event === 'payment.authorized' && payment.status !== 'captured') { payment.status = 'authorized'; payment.razorpay_payment_id = entity.id; payment.status_history.push({ status: 'authorized', at: new Date(), source: 'webhook' }); await payment.save(); }
-    else if (event.event === 'payment.failed' && payment.status !== 'captured') { payment.status = 'failed'; payment.razorpay_payment_id = entity.id; payment.failed_at = new Date(); payment.status_history.push({ status: 'failed', at: new Date(), source: 'webhook', note: entity.error_description || '' }); await payment.save(); }
+    else if (event.event === 'payment.authorized' || event.event === 'payment.failed') {
+      const status = event.event === 'payment.authorized' ? 'authorized' : 'failed';
+      // Status and history change atomically only while the payment is in an
+      // expected prior state. In particular, captured is never overwritten by
+      // a delayed authorized/failed webhook, even if the earlier read is stale.
+      await service.transitionStatus(payment._id, status, entity.id, 'webhook', entity.error_description);
+    }
   } catch (error) {
     await Payment.updateOne({ _id: payment._id }, { $pull: { processed_webhook_events: eventId } });
     throw error;

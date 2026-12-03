@@ -1,6 +1,7 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
+const frontendConfig = require('./src/config/frontend');
 const healthRoutes = require('./src/routes/healthRoutes');
 const authRoutes = require('./src/routes/authRoutes');
 const therapistRoutes = require('./src/routes/therapistRoutes');
@@ -17,7 +18,7 @@ const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
 
-app.use(cors({ origin: process.env.FRONTEND_URL || true }));
+app.use(cors({ origin: frontendConfig.allowedOrigins }));
 app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), paymentController.webhook);
 app.use(express.json());
 app.use('/api', healthRoutes);

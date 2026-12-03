@@ -42,6 +42,27 @@ function verifyCheckout(orderId, paymentId, signature) {
   try { actual = Buffer.from(signature, 'hex'); } catch { return false; }
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
+async function transitionStatus(paymentId, status, gatewayPaymentId, source, note) {
+  const priorStatuses = {
+    pending: ['created'],
+    authorized: ['created', 'pending'],
+    failed: ['created', 'pending', 'authorized'],
+  }[status];
+  if (!priorStatuses) throw new TypeError(`Unsupported non-captured payment status: ${status}`);
+
+  const at = new Date();
+  const fields = { status };
+  if (gatewayPaymentId) fields.razorpay_payment_id = gatewayPaymentId;
+  if (status === 'failed') fields.failed_at = at;
+  await Payment.updateOne(
+    { _id: paymentId, status: { $in: priorStatuses } },
+    {
+      $set: fields,
+      $push: { status_history: { status, at, source, ...(note ? { note } : {}) } },
+    },
+  );
+  return Payment.findById(paymentId);
+}
 async function applyCaptured(payment, gatewayPayment, source) {
   if (payment.status === 'captured') {
     if (payment.razorpay_payment_id !== gatewayPayment.id) throw fail(409, 'This order is already linked to another payment.');
@@ -50,8 +71,7 @@ async function applyCaptured(payment, gatewayPayment, source) {
   if (payment.status === 'refunded') throw fail(409, 'A refunded payment cannot be captured again.');
   if (gatewayPayment.order_id !== payment.razorpay_order_id || gatewayPayment.currency !== payment.currency || gatewayPayment.amount !== payment.gross_amount_paise || !['captured', 'authorized'].includes(gatewayPayment.status)) throw fail(400, 'The Razorpay payment does not match this order.');
   if (gatewayPayment.status === 'authorized') {
-    payment.status = 'authorized'; payment.razorpay_payment_id = gatewayPayment.id;
-    payment.status_history.push({ status: 'authorized', at: new Date(), source }); await payment.save(); return payment;
+    return transitionStatus(payment._id, 'authorized', gatewayPayment.id, source);
   }
   const session = await mongoose.startSession();
   try {
@@ -90,10 +110,8 @@ async function syncStatus(payment) {
   const found = order.items?.find((item) => ['captured', 'authorized'].includes(item.status)) || order.items?.find((item) => item.status === 'failed') || order.items?.find((item) => ['created', 'pending'].includes(item.status));
   if (!found) return payment;
   if (found.status === 'captured' || found.status === 'authorized') return applyCaptured(payment, found, 'status_lookup');
-  if (found.status === 'failed' && payment.status !== 'captured') { payment.status = 'failed'; payment.razorpay_payment_id = found.id; payment.failed_at = new Date(); payment.status_history.push({ status: 'failed', at: new Date(), source: 'status_lookup' }); await payment.save(); }
-  if ((found.status === 'created' || found.status === 'pending') && payment.status !== 'captured') {
-    if (payment.status !== 'pending') { payment.status = 'pending'; payment.status_history.push({ status: 'pending', at: new Date(), source: 'status_lookup' }); await payment.save(); }
-  }
+  if (found.status === 'failed') return transitionStatus(payment._id, 'failed', found.id, 'status_lookup');
+  if (found.status === 'created' || found.status === 'pending') return transitionStatus(payment._id, 'pending', null, 'status_lookup');
   return payment;
 }
 async function ensureClient(therapistId, name, email, phone = '') {
@@ -134,4 +152,4 @@ async function consumeSession(therapistId, sessionId) {
   } finally { await dbSession.endSession(); }
   return Session.findById(sessionId);
 }
-module.exports = { applyCaptured, confirmOrder, consumeSession, createOrder, ensureClient, feeFor, gateway, syncStatus, verifyCheckout, fail };
+module.exports = { applyCaptured, confirmOrder, consumeSession, createOrder, ensureClient, feeFor, gateway, syncStatus, transitionStatus, verifyCheckout, fail };

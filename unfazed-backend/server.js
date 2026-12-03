@@ -1,5 +1,6 @@
 require('dotenv').config({ path: require('path').resolve(__dirname, '.env') });
 const app = require('./app');
+const frontendConfig = require('./src/config/frontend');
 const http = require('http');
 const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
@@ -76,7 +77,7 @@ async function start() {
   }
 
   const server = http.createServer(app);
-  const io = new Server(server, { cors: { origin: process.env.FRONTEND_URL || true } });
+  const io = new Server(server, { cors: { origin: frontendConfig.allowedOrigins } });
   app.set('io', io);
   io.use(async (socket, next) => {
     try {

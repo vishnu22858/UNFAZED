@@ -1,6 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/profile.js": {
+      "includeFiles": "dist/index.html"
+    }
+  },
   "rewrites": [
+    {
+      "source": "^/((?!(?:api|dashboard|login|register|intake|client-chat)$)[a-z0-9]+(?:-[a-z0-9]+)*)$",
+      "destination": "/api/profile?slug=$1"
+    },
     {
       "source": "/((?!api(?:/|$)).*)",
       "destination": "/index.html"

@@ -5,6 +5,7 @@ const Therapist = require('../models/Therapist');
 const service = require('../services/schedulingService');
 const { getZonedParts, isValidTimezone } = require('../utils/timezone');
 const notificationService = require('../services/notificationService');
+const frontendConfig = require('../config/frontend');
 
 async function getAvailability(req, res) {
   const availability = await service.getAvailability(req.therapistId);
@@ -47,7 +48,7 @@ async function postBooking(req, res) {
     id: String(booked._id), therapistId: booked.therapist_id, clientName: booked.client_name,
     startAtUtc: booked.start_at_utc, endAtUtc: booked.end_at_utc, durationMinutes: booked.duration_minutes,
     timezone: booked.timezone, therapistTimezone: booked.therapist_timezone, status: booked.status,
-    intakeUrl: `${process.env.FRONTEND_URL || 'http://localhost:5173'}/intake/${booked.intakeToken}`,
+    intakeUrl: new URL(`/intake/${encodeURIComponent(booked.intakeToken)}`, frontendConfig.frontendUrl).toString(),
   } });
 }
 async function getSessions(req, res) {
