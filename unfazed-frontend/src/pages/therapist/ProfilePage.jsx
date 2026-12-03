@@ -8,6 +8,7 @@ const splitList = (value) => value.split(',').map((item) => item.trim()).filter(
 
 export default function ProfilePage() {
   const { user, setUser } = useAuth();
+  const publicProfileUrl = user?.slug ? `${window.location.origin}/${user.slug}` : null;
   const [form, setForm] = useState({ name: '', bio: '', specializations: '', languages: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -58,7 +59,7 @@ export default function ProfilePage() {
         <label>Biography<textarea rows="5" maxLength="2000" value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} placeholder="Share a little about your approach and the people you work with." /><small>{form.bio.length}/2000 characters</small></label>
         <label>Specializations <span className="label-hint">Separate each with a comma</span><input value={form.specializations} onChange={(event) => setForm({ ...form, specializations: event.target.value })} placeholder="Anxiety, relationships, life transitions" /></label>
         <label>Languages <span className="label-hint">Separate each with a comma</span><input value={form.languages} onChange={(event) => setForm({ ...form, languages: event.target.value })} placeholder="English, Hindi" /></label>
-        <div className="slug-field"><span className="label-title">Your personalized profile link</span><div className="slug-value"><span>unfazed.in/</span>{user?.slug || 'your-profile'}</div><small>Your link updates when you change your name.</small></div>
+        <div className="slug-field"><span className="label-title">Your personalized profile link</span>{publicProfileUrl && <a className="slug-value" href={publicProfileUrl} target="_blank" rel="noreferrer">{publicProfileUrl}</a>}<small>Your link updates when you change your name.</small></div>
         <div className="profile-form-actions"><button className="button button-dark" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'} <span>↗</span></button>{user?.slug && <Link className="quiet-link" to={`/${user.slug}`} target="_blank" rel="noreferrer">Preview profile ↗</Link>}</div>
       </form>}
     </section>
