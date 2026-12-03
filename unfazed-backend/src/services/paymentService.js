@@ -7,6 +7,7 @@ const Client = require('../models/Client');
 const Session = require('../models/Session');
 const Package = require('../models/Package');
 const ClientPackage = require('../models/ClientPackage');
+const ClientEntitlements = require('./entitlementService');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 async function gateway(path, method = 'GET', body) {
@@ -99,7 +100,18 @@ async function ensureClient(therapistId, name, email, phone = '') {
   const normalized = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) throw fail(400, 'Provide a valid client email.');
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) throw fail(400, 'Name must be between 2 and 100 characters.');
-  return Client.findOneAndUpdate({ therapist_id: therapistId, email: normalized }, { $setOnInsert: { therapist_id: therapistId, email: normalized, full_name: name.trim(), phone, status: 'active' } }, { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true });
+  const session = await mongoose.startSession();
+  let client;
+  try {
+    await session.withTransaction(async () => {
+      client = await Client.findOne({ therapist_id: therapistId, email: normalized }).session(session);
+      if (client?.status === 'active') return;
+      await ClientEntitlements.reserveActiveClientSlot(therapistId, session);
+      if (client) { client.status = 'active'; client.full_name = name.trim(); client.phone = phone; await client.save({ session }); }
+      else [client] = await Client.create([{ therapist_id: therapistId, full_name: name.trim(), email: normalized, phone, status: 'active' }], { session });
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+  } finally { await session.endSession(); }
+  return client;
 }
 async function consumeSession(therapistId, sessionId) {
   const session = await Session.findOne({ _id: sessionId, therapist_id: therapistId });

@@ -1,6 +1,10 @@
 function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
 
+  if (err.code === 'FEATURE_ENTITLEMENT_REQUIRED') {
+    return res.status(err.status || 403).json({ success: false, code: err.code, message: err.message, entitlement: err.entitlement, upgradeTiers: err.upgradeTiers || [] });
+  }
+
   if (err.code === 11000) {
     const field = Object.keys(err.keyPattern || {})[0];
     const message = field === 'email'

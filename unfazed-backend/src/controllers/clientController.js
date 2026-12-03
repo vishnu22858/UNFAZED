@@ -4,6 +4,10 @@ const Client = require('../models/Client');
 const Session = require('../models/Session');
 const Consent = require('../models/Consent');
 const IntakeLink = require('../models/IntakeLink');
+const Payment = require('../models/Payment');
+const { signClientAccess } = require('../services/chatService');
+const { serializeClientPayments } = require('../utils/clientPaymentHistory');
+const entitlements = require('../services/entitlementService');
 
 const CONSENT_STATEMENT = 'I consent to the therapist collecting and using the information I provide here to support my care and to contact me about my appointment.';
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -35,11 +39,12 @@ async function list(req, res) {
 async function detail(req, res) {
   const client = await ownClient(req.params.id, req.therapistId);
   if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
-  const [sessions, consents] = await Promise.all([
+  const [sessions, consents, payments] = await Promise.all([
     Session.find({ therapist_id: req.therapistId, $or: [{ client_id: client._id }, { client_email: client.email }] }).select('session_date start_time end_time start_at_utc end_at_utc duration_minutes status').sort({ start_at_utc: -1 }).limit(100).lean(),
     Consent.find({ therapist_id: req.therapistId, client_id: client._id }).select('statement consented consented_at session_id').sort({ consented_at: -1 }).lean(),
+    Payment.find({ therapist_id: req.therapistId, client_id: client._id }).sort({ paid_at: -1, createdAt: -1 }).limit(200).populate({ path: 'session_id', select: 'start_at_utc duration_minutes status', match: { therapist_id: req.therapistId, client_id: client._id } }).populate({ path: 'package_id', select: 'name sessions_count', match: { therapist_id: req.therapistId } }).lean(),
   ]);
-  return res.json({ success: true, client: client.toObject(), sessions, consents, paymentHistory: [], clinicalNotes: [] });
+  return res.json({ success: true, client: client.toObject(), sessions, consents, paymentHistory: serializeClientPayments(payments), clinicalNotes: [] });
 }
 async function update(req, res) {
   const allowed = ['full_name', 'email', 'phone', 'date_of_birth', 'gender', 'address', 'tags', 'status'];
@@ -48,9 +53,42 @@ async function update(req, res) {
   if (updates.email) updates.email = String(updates.email).trim().toLowerCase();
   if (updates.full_name) updates.full_name = cleanText(updates.full_name, 100);
   if (updates.tags && (!Array.isArray(updates.tags) || updates.tags.length > 20)) return res.status(400).json({ success: false, message: 'Tags must be a list of up to 20 items.' });
-  const client = await Client.findOneAndUpdate({ _id: req.params.id, therapist_id: req.therapistId }, { $set: updates }, { new: true, runValidators: true }).select('-__v');
+  const session = await mongoose.startSession();
+  let client;
+  try {
+    await session.withTransaction(async () => {
+      const current = await Client.findOne({ _id: req.params.id, therapist_id: req.therapistId }).session(session);
+      if (!current) return;
+      if (updates.status === 'active' && current.status === 'inactive') await entitlements.reserveActiveClientSlot(req.therapistId, session);
+      Object.assign(current, updates);
+      await current.save({ session });
+      client = current;
+    });
+  } catch (error) {
+    if (error.code === 'FEATURE_ENTITLEMENT_REQUIRED') return entitlements.entitlementResponse(res, error.entitlement);
+    throw error;
+  } finally { await session.endSession(); }
   if (!client) return res.status(404).json({ success: false, message: 'Client not found.' });
-  return res.json({ success: true, client });
+  return res.json({ success: true, client: client.toObject() });
+}
+async function create(req, res) {
+  const fullName = cleanText(req.body.full_name, 100);
+  const email = cleanText(req.body.email, 254).toLowerCase();
+  if (fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, message: 'Enter a client name and valid email address.' });
+  const session = await mongoose.startSession();
+  let client;
+  try {
+    await session.withTransaction(async () => {
+      const existing = await Client.findOne({ therapist_id: req.therapistId, email }).session(session);
+      if (existing) throw Object.assign(new Error('A client with this email already exists.'), { status: 409 });
+      await entitlements.reserveActiveClientSlot(req.therapistId, session);
+      [client] = await Client.create([{ therapist_id: req.therapistId, full_name: fullName, email, phone: cleanText(req.body.phone, 30), status: 'active' }], { session });
+    });
+  } catch (error) {
+    if (error.code === 'FEATURE_ENTITLEMENT_REQUIRED') return entitlements.entitlementResponse(res, error.entitlement);
+    throw error;
+  } finally { await session.endSession(); }
+  return res.status(201).json({ success: true, client });
 }
 async function sessions(req, res) {
   const client = await ownClient(req.params.id, req.therapistId);
@@ -105,7 +143,9 @@ async function submitIntake(req, res) {
       link.submitted_at = new Date(); await link.save({ session });
     });
   } finally { await session.endSession(); }
+  const submittedLink = alreadySubmitted ? null : await IntakeLink.findOne({ token_hash: hash }).select('therapist_id client_id');
+  const chatAccessToken = submittedLink ? signClientAccess({ therapistId: submittedLink.therapist_id, clientId: submittedLink.client_id }) : null;
   if (alreadySubmitted) return res.json({ success: true, message: 'Your intake and consent have already been received.' });
-  return res.json({ success: true, message: 'Your intake and consent have been received.' });
+  return res.json({ success: true, message: 'Your intake and consent have been received.', chatAccessToken, therapistId: submittedLink?.therapist_id, clientId: submittedLink?.client_id });
 }
-module.exports = { consentHistory, detail, list, sessions, submitIntake, update, validateIntake };
+module.exports = { consentHistory, create, detail, list, sessions, submitIntake, update, validateIntake };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatPaiseForInput, parseInrInputToPaise } from './money.js';
+import { formatInrFromPaise, formatPaiseForInput, parseInrInputToPaise } from './money.js';
 
 test('ordinary whole-rupee values round-trip without shifting decimal places', () => {
   for (const rupees of ['100', '500', '1500']) {
@@ -23,4 +23,10 @@ test('scientific notation, excess decimals and non-INR text are rejected', () =>
   assert.equal(parseInrInputToPaise('100.001'), null);
   assert.equal(parseInrInputToPaise('1,500'), null);
   assert.equal(parseInrInputToPaise(''), null);
+});
+
+test('payment history formats integer paise as INR', () => {
+  assert.equal(formatInrFromPaise(10000), '₹100.00');
+  assert.equal(formatInrFromPaise(150050), '₹1,500.50');
+  assert.equal(formatInrFromPaise(Number.NaN), '—');
 });

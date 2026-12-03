@@ -4,6 +4,7 @@ const Session = require('../models/Session');
 const Therapist = require('../models/Therapist');
 const Client = require('../models/Client');
 const IntakeLink = require('../models/IntakeLink');
+const ClientEntitlements = require('./entitlementService');
 const crypto = require('crypto');
 const {
   addCalendarDays, getZonedParts, isValidDateString, localDateTimeToUtc,
@@ -142,11 +143,14 @@ async function book(input) {
       if (conflict) throw httpError(409, 'This appointment slot was just booked. Please choose another time.');
       const end = new Date(match.endAtUtc); const endLocal = getZonedParts(end, config.timezone);
       const normalizedEmail = clientEmail.trim().toLowerCase();
-      client = await Client.findOneAndUpdate(
-        { therapist_id: therapist._id, email: normalizedEmail },
-        { $setOnInsert: { therapist_id: therapist._id, full_name: clientName.trim(), email: normalizedEmail, status: 'active' } },
-        { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true, session },
-      );
+      client = await Client.findOne({ therapist_id: therapist._id, email: normalizedEmail }).session(session);
+      if (!client) {
+        await ClientEntitlements.reserveActiveClientSlot(therapist._id, session);
+        [client] = await Client.create([{ therapist_id: therapist._id, full_name: clientName.trim(), email: normalizedEmail, status: 'active' }], { session });
+      } else if (client.status === 'inactive') {
+        await ClientEntitlements.reserveActiveClientSlot(therapist._id, session);
+        client.status = 'active'; await client.save({ session });
+      }
       [created] = await Session.create([{
         therapist_id: therapist._id, client_id: client._id, client_name: clientName.trim(), client_email: normalizedEmail,
         session_date: local.date, start_time: match.startTime, end_time: endLocal.date === local.date ? endLocal.time : '00:00',

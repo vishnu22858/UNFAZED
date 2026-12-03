@@ -14,7 +14,7 @@ const sessionSchema = new mongoose.Schema({
   duration_minutes: { type: Number, enum: [30, 45, 60, 90], required: true },
   timezone: { type: String, required: true },
   therapist_timezone: { type: String, required: true },
-  status: { type: String, enum: ['booked', 'completed', 'cancelled'], default: 'booked', required: true },
+  status: { type: String, enum: ['booked', 'completed', 'cancelled', 'no_show'], default: 'booked', required: true },
   package_id: { type: mongoose.Schema.Types.ObjectId, ref: 'ClientPackage', default: null },
 }, { timestamps: true });
 

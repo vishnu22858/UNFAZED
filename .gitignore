@@ -47,6 +47,11 @@ Thumbs.db
 *.log
 logs/
 
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+
 # Temporary files
 tmp/
 temp/

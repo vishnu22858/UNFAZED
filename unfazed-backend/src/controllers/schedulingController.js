@@ -4,6 +4,7 @@ const Session = require('../models/Session');
 const Therapist = require('../models/Therapist');
 const service = require('../services/schedulingService');
 const { getZonedParts, isValidTimezone } = require('../utils/timezone');
+const notificationService = require('../services/notificationService');
 
 async function getAvailability(req, res) {
   const availability = await service.getAvailability(req.therapistId);
@@ -35,7 +36,13 @@ async function getSlots(req, res) {
   return res.json({ success: true, timezone, therapistTimezone: availability.timezone, durations: availability.session_durations, slots: slots.map((slot) => ({ ...slot, localTime: getZonedParts(new Date(slot.startAtUtc), timezone).time, localDate: getZonedParts(new Date(slot.startAtUtc), timezone).date })) });
 }
 async function postBooking(req, res) {
-  const booked = await service.book(req.body);
+  let booked;
+  try { booked = await service.book(req.body); }
+  catch (error) {
+    if (error.code === 'FEATURE_ENTITLEMENT_REQUIRED') return res.status(409).json({ success: false, code: 'PRACTICE_AT_CAPACITY', message: 'This therapist is not accepting additional online clients at this time.' });
+    throw error;
+  }
+  notificationService.bookingConfirmed(booked).catch((error) => console.error('Booking notification failed:', error.message));
   return res.status(201).json({ success: true, message: 'Your appointment has been booked.', appointment: {
     id: String(booked._id), therapistId: booked.therapist_id, clientName: booked.client_name,
     startAtUtc: booked.start_at_utc, endAtUtc: booked.end_at_utc, durationMinutes: booked.duration_minutes,
@@ -46,7 +53,7 @@ async function postBooking(req, res) {
 async function getSessions(req, res) {
   const filter = { therapist_id: req.therapistId };
   if (req.query.status) {
-    if (!['booked', 'completed', 'cancelled'].includes(req.query.status)) return res.status(400).json({ success: false, message: 'Invalid session status.' });
+    if (!['booked', 'completed', 'cancelled', 'no_show'].includes(req.query.status)) return res.status(400).json({ success: false, message: 'Invalid session status.' });
     filter.status = req.query.status;
   }
   if (req.query.from || req.query.to) {
@@ -68,4 +75,14 @@ async function cancelSession(req, res) {
   return res.json({ success: true, message: 'Session cancelled.', session });
 }
 
-module.exports = { cancelSession, getAvailability, getSessions, getSlots, postBooking, postOverride, putAvailability, removeOverride };
+async function markNoShow(req, res) {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid session identifier.' });
+  const session = await Session.findOneAndUpdate(
+    { _id: req.params.id, therapist_id: req.therapistId, status: 'booked', end_at_utc: { $lte: new Date() } },
+    { $set: { status: 'no_show' } }, { new: true, runValidators: true },
+  );
+  if (!session) return res.status(409).json({ success: false, message: 'Only a past booked appointment can be marked as a no-show.' });
+  return res.json({ success: true, message: 'Appointment marked as a no-show.', session });
+}
+
+module.exports = { cancelSession, getAvailability, getSessions, getSlots, markNoShow, postBooking, postOverride, putAvailability, removeOverride };

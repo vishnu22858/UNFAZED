@@ -5,6 +5,7 @@ const controller = require('../controllers/clientController');
 const router = express.Router();
 router.use(authenticate, requireDatabase);
 router.get('/', controller.list);
+router.post('/', controller.create);
 router.get('/:id', controller.detail);
 router.put('/:id', controller.update);
 router.get('/:id/sessions', controller.sessions);

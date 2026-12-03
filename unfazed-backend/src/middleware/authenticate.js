@@ -14,7 +14,7 @@ function authenticate(req, res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
-    if (!payload.sub) throw new Error('Token subject is missing.');
+    if (!payload.sub || payload.role === 'client' || payload.scope === 'conversation') throw new Error('A therapist token is required.');
     req.therapistId = payload.sub;
     return next();
   } catch (_error) {

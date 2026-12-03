@@ -21,6 +21,8 @@ const clientSchema = new mongoose.Schema({
   tags: { type: [{ type: String, trim: true, maxlength: 40 }], default: [] },
   status: { type: String, enum: ['active', 'inactive'], default: 'active', required: true },
   intake: { type: intakeSchema, default: () => ({}) },
+  chat_renewal_token_hash: { type: String, default: null, select: false },
+  chat_renewal_token_expires_at: { type: Date, default: null, select: false },
 }, { timestamps: true });
 
 clientSchema.index({ therapist_id: 1, email: 1 }, { unique: true, name: 'unique_client_email_per_therapist' });

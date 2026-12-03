@@ -12,3 +12,8 @@ export function parseInrInputToPaise(value) {
   const paise = Number(rupees) * 100 + Number((fraction + '00').slice(0, 2));
   return Number.isSafeInteger(paise) ? paise : null;
 }
+
+export function formatInrFromPaise(paise, currency = 'INR') {
+  if (!Number.isSafeInteger(paise)) return '—';
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(paise / 100);
+}

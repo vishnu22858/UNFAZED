@@ -16,6 +16,8 @@ const therapistSchema = new mongoose.Schema({
   practice_address: { type: String, default: '', trim: true, maxlength: 500 },
   gstin: { type: String, default: '', trim: true, maxlength: 15 },
   gst_rate_bps: { type: Number, default: null, min: 0, max: 2800 },
+  subscription_tier_key: { type: String, default: 'free', lowercase: true, trim: true, index: true },
+  active_client_cap_revision: { type: Number, default: 0, select: false },
 }, { timestamps: true });
 
 therapistSchema.set('toJSON', {

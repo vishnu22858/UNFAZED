@@ -9,6 +9,10 @@ const clientRoutes = require('./src/routes/clientRoutes');
 const intakeRoutes = require('./src/routes/intakeRoutes');
 const paymentController = require('./src/controllers/paymentController');
 const paymentRoutes = require('./src/routes/paymentRoutes');
+const sessionNoteRoutes = require('./src/routes/sessionNoteRoutes');
+const chatRoutes = require('./src/routes/chatRoutes');
+const analyticsRoutes = require('./src/routes/analyticsRoutes');
+const subscriptionRoutes = require('./src/routes/subscriptionRoutes');
 const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
@@ -21,8 +25,12 @@ app.use('/api/auth', authRoutes);
 app.use('/api/therapists', therapistRoutes);
 app.use('/api/scheduling', schedulingRoutes);
 app.use('/api/clients', clientRoutes);
+app.use('/api/notes', sessionNoteRoutes);
 app.use('/api/public/intake', intakeRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/chat', chatRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/subscription', subscriptionRoutes);
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
 });

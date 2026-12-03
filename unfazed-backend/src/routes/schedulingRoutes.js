@@ -13,5 +13,6 @@ router.get('/slots/:slug', requireDatabase, controller.getSlots);
 router.post('/book', requireDatabase, controller.postBooking);
 router.get('/sessions', authenticate, requireDatabase, controller.getSessions);
 router.patch('/sessions/:id/cancel', authenticate, requireDatabase, controller.cancelSession);
+router.patch('/sessions/:id/no-show', authenticate, requireDatabase, controller.markNoShow);
 
 module.exports = router;

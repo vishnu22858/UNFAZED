@@ -8,6 +8,8 @@ const Payment = require('../models/Payment');
 const Package = require('../models/Package');
 const ClientPackage = require('../models/ClientPackage');
 const service = require('../services/paymentService');
+const notificationService = require('../services/notificationService');
+const entitlements = require('../services/entitlementService');
 const safe = (payment) => ({ id: String(payment._id || payment.id), type: payment.type, status: payment.status, amountPaise: payment.gross_amount_paise, platformFeePaise: payment.platform_fee_paise, netAmountPaise: payment.net_amount_paise, currency: payment.currency, orderId: payment.razorpay_order_id, paymentId: payment.razorpay_payment_id, description: payment.description, invoiceReference: payment.invoice_reference, sessionId: payment.session_id, createdAt: payment.createdAt, paidAt: payment.paid_at });
 
 async function config(_req, res) { return res.json({ success: true, ...Razorpay.availability() }); }
@@ -44,18 +46,25 @@ async function createPackageOrder(req, res) {
   const plan = await Package.findOne({ _id: req.body.packageId, active: true });
   if (!plan) return res.status(404).json({ success: false, message: 'Active package not found.' });
   const therapist = await Therapist.findById(plan.therapist_id);
-  const client = await service.ensureClient(plan.therapist_id, req.body.clientName, req.body.clientEmail, req.body.phone);
+  let client;
+  try { client = await service.ensureClient(plan.therapist_id, req.body.clientName, req.body.clientEmail, req.body.phone); }
+  catch (error) {
+    if (error.code === 'FEATURE_ENTITLEMENT_REQUIRED') return entitlements.entitlementResponse(res, error.entitlement);
+    throw error;
+  }
   const result = await service.createOrder({ therapist, client, packageId: plan._id, type: 'package', amount: plan.total_price_paise, description: plan.name });
   return res.status(201).json({ success: true, payment: { ...safe(result.payment), keyId: Razorpay.availability().keyId, clientInvoiceToken: result.clientInvoiceToken } });
 }
 async function verify(req, res) {
   const payment = await service.confirmOrder(req.body.razorpay_order_id, req.body.razorpay_payment_id, req.body.razorpay_signature);
+  if (payment.status === 'captured') notificationService.paymentCaptured(payment).catch((error) => console.error('Payment notification failed:', error.message));
   return res.json({ success: true, payment: safe(payment) });
 }
 async function publicStatus(req, res) {
   const payment = await Payment.findOne({ razorpay_order_id: req.params.orderId }).populate('therapist_id', 'slug').populate('client_id', 'email');
   if (!payment || payment.client_id?.email !== String(req.query.email || '').trim().toLowerCase()) return res.status(404).json({ success: false, message: 'Payment not found.' });
   const updated = await service.syncStatus(payment);
+  if (updated.status === 'captured') notificationService.paymentCaptured(updated).catch((error) => console.error('Payment notification failed:', error.message));
   return res.json({ success: true, payment: safe(updated) });
 }
 async function history(req, res) {
@@ -91,7 +100,9 @@ async function assignPackage(req, res) {
 }
 async function completeSession(req, res) {
   if (!mongoose.isValidObjectId(req.params.sessionId)) return res.status(400).json({ success: false, message: 'Invalid session identifier.' });
-  return res.json({ success: true, session: await service.consumeSession(req.therapistId, req.params.sessionId) });
+  const session = await service.consumeSession(req.therapistId, req.params.sessionId);
+  if (session.status === 'completed') notificationService.sessionCompleted(session).catch((error) => console.error('Session follow-up notification failed:', error.message));
+  return res.json({ success: true, session });
 }
 async function invoice(req, res) {
   const payment = await Payment.findOne({ _id: req.params.id, therapist_id: req.therapistId, status: 'captured' }).populate('therapist_id').populate('client_id');
@@ -144,7 +155,10 @@ async function webhook(req, res) {
   const claim = await Payment.updateOne({ _id: payment._id, processed_webhook_events: { $ne: eventId } }, { $addToSet: { processed_webhook_events: eventId } });
   if (!claim.modifiedCount) return res.json({ success: true, duplicate: true });
   try {
-    if (event.event === 'payment.captured') await service.applyCaptured(payment, entity, 'webhook');
+    if (event.event === 'payment.captured') {
+      const captured = await service.applyCaptured(payment, entity, 'webhook');
+      notificationService.paymentCaptured(captured).catch((error) => console.error('Payment notification failed:', error.message));
+    }
     else if (event.event === 'payment.authorized' && payment.status !== 'captured') { payment.status = 'authorized'; payment.razorpay_payment_id = entity.id; payment.status_history.push({ status: 'authorized', at: new Date(), source: 'webhook' }); await payment.save(); }
     else if (event.event === 'payment.failed' && payment.status !== 'captured') { payment.status = 'failed'; payment.razorpay_payment_id = entity.id; payment.failed_at = new Date(); payment.status_history.push({ status: 'failed', at: new Date(), source: 'webhook', note: entity.error_description || '' }); await payment.save(); }
   } catch (error) {
