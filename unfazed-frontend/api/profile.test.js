@@ -96,11 +96,12 @@ test('Vercel slug rewrite excludes existing routes, API paths, and assets', asyn
   assert.equal(isPublicSlug('ava-lee'), true);
 });
 
-test('production /karna rewrite passes the captured slug to the function query', async () => {
+test('Vercel named slug rewrite passes the slug to the function query', async () => {
   const config = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
   const match = new RegExp(config.rewrites[0].source).exec('/karna');
   assert.ok(match, 'the public production path must match the profile rewrite');
-  const destination = config.rewrites[0].destination.replace('$1', match[1]);
+  assert.equal(match.groups.slug, 'karna');
+  const destination = config.rewrites[0].destination.replace('$slug', match.groups.slug);
   assert.equal(destination, '/api/profile?slug=karna');
 
   const requestedUrls = [];
@@ -119,6 +120,63 @@ test('production /karna rewrite passes the captured slug to the function query',
   assert.equal(response.statusCode, 200);
   assert.deepEqual(requestedUrls, ['https://backend.example/api/therapists/karna']);
   assert.match(response.body, /og:title" content="Karna \| Therapist on Unfazed/);
+});
+
+test('GET /karna with Twitterbot returns the same therapist metadata as the direct function URL', async () => {
+  const config = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const handler = createProfileHandler({
+    apiBaseUrl: 'https://backend.example/api',
+    readShell: async () => shell,
+    fetchImpl: async () => ({ status: 200, ok: true, json: async () => ({ success: true, therapist: { slug: 'karna', name: 'Karna', bio: 'A public profile for Karna.' } }) }),
+  });
+  const server = createServer(async (req, res) => {
+    const incoming = new URL(req.url, 'http://localhost');
+    const routePattern = (source) => new RegExp(source.startsWith('^') ? source : `^${source}$`);
+    const rewrite = config.rewrites.find(({ source }) => routePattern(source).test(incoming.pathname));
+    if (rewrite) {
+      const match = routePattern(rewrite.source).exec(incoming.pathname);
+      const destination = rewrite.destination.replace(/\$([a-zA-Z][a-zA-Z0-9]*)/g, (_, key) => match.groups?.[key] ?? '');
+      const rewritten = new URL(destination, 'http://localhost');
+      if (rewritten.pathname === '/api/profile') {
+        await handler({ method: req.method, query: Object.fromEntries(rewritten.searchParams) }, res);
+        return;
+      }
+      if (rewritten.pathname === '/index.html') {
+        res.statusCode = 200;
+        res.end(shell);
+        return;
+      }
+    }
+    if (incoming.pathname === '/api/profile') {
+      await handler({ method: req.method, query: Object.fromEntries(incoming.searchParams) }, res);
+      return;
+    }
+    res.statusCode = 404;
+    res.end('Not found');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const profileResponse = await fetch(`${origin}/karna`, { headers: { 'user-agent': 'Twitterbot' } });
+    const profileHtml = await profileResponse.text();
+    const directResponse = await fetch(`${origin}/api/profile?slug=karna`, { headers: { 'user-agent': 'Twitterbot' } });
+    const directHtml = await directResponse.text();
+
+    assert.equal(profileResponse.status, 200);
+    assert.equal(directResponse.status, 200);
+    assert.equal(profileHtml, directHtml);
+    assert.ok(profileHtml.includes('og:title" content="Karna | Therapist on Unfazed"'));
+    assert.ok(profileHtml.includes('og:description" content="A public profile for Karna."'));
+    assert.ok(profileHtml.includes('twitter:title" content="Karna | Therapist on Unfazed"'));
+
+    for (const pathname of ['/dashboard', '/login', '/register', '/intake', '/client-chat', '/assets/index.js']) {
+      const response = await fetch(`${origin}${pathname}`);
+      assert.equal(response.status, 200, `${pathname} should continue through SPA fallback`);
+      assert.equal(await response.text(), shell, `${pathname} should not receive therapist metadata`);
+    }
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test('invalid and non-GET function requests are rejected', async () => {

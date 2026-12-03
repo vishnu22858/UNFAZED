@@ -7,8 +7,8 @@
   },
   "rewrites": [
     {
-      "source": "^/((?!(?:api|dashboard|login|register|intake|client-chat)$)[a-z0-9]+(?:-[a-z0-9]+)*)$",
-      "destination": "/api/profile?slug=$1"
+      "source": "^/(?<slug>(?!api$|dashboard$|login$|register$|intake$|client-chat$)[a-z0-9]+(?:-[a-z0-9]+)*)$",
+      "destination": "/api/profile?slug=$slug"
     },
     {
       "source": "/((?!api(?:/|$)).*)",
