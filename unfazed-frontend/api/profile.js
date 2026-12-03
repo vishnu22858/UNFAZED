@@ -1,11 +1,31 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const FRONTEND_ORIGIN = 'https://unfazed-flame-zeta.vercel.app';
 const GENERIC_DESCRIPTION = 'Explore this therapist’s public profile and learn more about their practice on Unfazed.';
 const FALLBACK_IMAGE = `${FRONTEND_ORIGIN}/unfazed-profile-share.png`;
 const CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=300';
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FUNCTION_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
+
+async function readIncludedShell() {
+  // Vercel can set cwd to the function bundle directory. Resolve the file from
+  // both the project root and this module so the included asset works in either layout.
+  const candidates = [
+    path.resolve(process.cwd(), 'dist', 'index.html'),
+    path.resolve(FUNCTION_DIRECTORY, '..', 'dist', 'index.html'),
+  ];
+  let lastError;
+  for (const candidate of new Set(candidates)) {
+    try {
+      return await readFile(candidate, 'utf8');
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
 
 export function isPublicSlug(slug) {
   return typeof slug === 'string' && SLUG_PATTERN.test(slug) && !new Set([
@@ -65,7 +85,7 @@ export function injectMetadata(shell, profile, requestedSlug) {
 
 export function createProfileHandler({
   fetchImpl = fetch,
-  readShell = () => readFile(path.join(process.cwd(), 'dist', 'index.html'), 'utf8'),
+  readShell = readIncludedShell,
   apiBaseUrl = process.env.UNFAZED_API_BASE_URL,
 } = {}) {
   return async function profileHandler(req, res) {
@@ -78,9 +98,21 @@ export function createProfileHandler({
       return;
     }
 
-    const shell = await readShell();
+    let shell;
+    try {
+      shell = await readShell();
+    } catch (error) {
+      // Stack traces identify deployment bundle/path issues without exposing request data.
+      console.error('[profile-og] shell_read_failed', error?.stack || error?.name || 'UnknownError');
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end('Profile page unavailable');
+      return;
+    }
     let profile = null;
-    if (apiBaseUrl) {
+    if (!apiBaseUrl) {
+      console.warn('[profile-og] backend_base_url_missing');
+    } else {
       try {
         const apiUrl = new URL(`${apiBaseUrl.replace(/\/$/, '')}/therapists/${encodeURIComponent(slug)}`);
         if (apiUrl.protocol === 'https:' || apiUrl.hostname === 'localhost' || apiUrl.hostname === '127.0.0.1') {
@@ -97,10 +129,16 @@ export function createProfileHandler({
                 profileImage: candidate.profileImage,
               };
             }
+            console.info(`[profile-og] backend_response status=${response.status} profile_found=${Boolean(profile)}`);
+          } else {
+            console.warn(`[profile-og] backend_response status=${response.status}`);
           }
+        } else {
+          console.warn('[profile-og] backend_base_url_rejected protocol');
         }
-      } catch {
+      } catch (error) {
         // A missing profile or unavailable Render API still serves the normal SPA.
+        console.warn('[profile-og] backend_fetch_failed', error?.name || 'UnknownError');
       }
     }
 

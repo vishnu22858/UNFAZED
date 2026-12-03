@@ -96,6 +96,31 @@ test('Vercel slug rewrite excludes existing routes, API paths, and assets', asyn
   assert.equal(isPublicSlug('ava-lee'), true);
 });
 
+test('production /karna rewrite passes the captured slug to the function query', async () => {
+  const config = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const match = new RegExp(config.rewrites[0].source).exec('/karna');
+  assert.ok(match, 'the public production path must match the profile rewrite');
+  const destination = config.rewrites[0].destination.replace('$1', match[1]);
+  assert.equal(destination, '/api/profile?slug=karna');
+
+  const requestedUrls = [];
+  const handler = createProfileHandler({
+    apiBaseUrl: 'https://backend.example/api',
+    readShell: async () => shell,
+    fetchImpl: async (url) => {
+      requestedUrls.push(String(url));
+      return { ok: true, json: async () => ({ success: true, therapist: { slug: 'karna', name: 'Karna' } }) };
+    },
+  });
+  const response = mockResponse();
+  const rewrittenUrl = new URL(destination, 'https://unfazed-flame-zeta.vercel.app');
+  await handler({ method: 'GET', query: Object.fromEntries(rewrittenUrl.searchParams) }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(requestedUrls, ['https://backend.example/api/therapists/karna']);
+  assert.match(response.body, /og:title" content="Karna \| Therapist on Unfazed/);
+});
+
 test('invalid and non-GET function requests are rejected', async () => {
   const handler = createProfileHandler({ readShell: async () => shell });
   const invalid = mockResponse();
